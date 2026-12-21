@@ -259,14 +259,13 @@
         </div>
       </div>
     </section>
-  </main>
+</main>
 
-  <!-- Shared footer mount matching T4 components/footer.js.
-       Enable the script below once footer.js uses plain CSS instead of Tailwind classes. -->
-  <footer id="site-footer"></footer>
-  <!-- <script src="../components/footer.js" defer></script> -->
+  <!-- Shared footer mount matching T4 components/footer.js -->
+  <footer id="footer"></footer>
+  <script src="../components/footer.js" defer></script>
 
-  <!-- In T6 (after PR #2 merges), add guard.js via module import or script tag; it handles auth.html safely. -->
-  <script type="module" src="../js/auth.js"></script>
+ <script type="module" src="../js/guard.js"></script>
+<script type="module" src="../js/auth.js"></script>
 </body>
 </html>

@@ -1,7 +1,10 @@
-
 import { supabase } from './supabase.js';
 
-// T5: Auth page UI, tab switching, password visibility, and inline validation.
+// T5 & T6: Auth page UI, tab switching, password visibility, inline validation,
+// Supabase email sign-up / log in, routing, and exported logout().
+
+const ONBOARDING_URL = new URL('../pages/onboarding.html', import.meta.url).href;
+const DISCOVER_URL = new URL('../pages/discover.html', import.meta.url).href;
 
 const tabLogin = document.getElementById('tab-login');
 const tabSignup = document.getElementById('tab-signup');
@@ -45,6 +48,56 @@ function clearAllMessages() {
     input.classList.remove('is-invalid');
     input.removeAttribute('aria-invalid');
   });
+}
+
+function setButtonLoading(btnId, isLoading, loadingText, defaultText) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.disabled = isLoading;
+  btn.textContent = isLoading ? loadingText : defaultText;
+}
+
+function friendlyAuthError(error) {
+  const msg = (error?.message || '').toLowerCase();
+
+  if (msg.includes('invalid login credentials')) {
+    return 'Wrong email or password.';
+  }
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return 'Email already registered. Try logging in instead.';
+  }
+  if (msg.includes('password should be at least')) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Please confirm your email first, then log in.';
+  }
+  if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many requests')) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+
+  return error?.message || 'Something went wrong. Please try again.';
+}
+
+async function routeAfterAuth(userId) {
+  const { data: profile, error } = await supabase
+    .from('profiles')
+    .select('onboarded')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('[auth] Could not load profile:', error.message);
+  }
+
+  if (!profile?.onboarded) {
+    window.location.replace(ONBOARDING_URL);
+  } else {
+    window.location.replace(DISCOVER_URL);
+  }
 }
 
 function switchTab(target) {
@@ -125,9 +178,9 @@ document.querySelectorAll('.auth-form .input').forEach((input) => {
   });
 });
 
-// Log in validation
+// Log in validation & Supabase auth
 if (loginForm) {
-  loginForm.addEventListener('submit', (event) => {
+  loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     clearAllMessages();
 
@@ -151,16 +204,30 @@ if (loginForm) {
 
     if (!valid) return;
 
-    setText(
-      'login-form-success',
-      'Looks good — Supabase login connects in T6.'
-    );
+    setButtonLoading('login-submit-btn', true, 'Logging in...', 'Log in');
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error) {
+        setText('login-form-error', friendlyAuthError(error));
+        setButtonLoading('login-submit-btn', false, 'Logging in...', 'Log in');
+        return;
+      }
+
+      await routeAfterAuth(data.user.id);
+    } catch (err) {
+      setText('login-form-error', friendlyAuthError(err));
+      setButtonLoading('login-submit-btn', false, 'Logging in...', 'Log in');
+    }
   });
 }
 
-// Sign up validation
+// Sign up validation & Supabase auth
 if (signupForm) {
-  signupForm.addEventListener('submit', (event) => {
+  signupForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     clearAllMessages();
 
@@ -190,10 +257,54 @@ if (signupForm) {
 
     if (!valid) return;
 
-    setText(
-      'signup-form-success',
-      'Looks good — Supabase sign-up connects in T6.'
-    );
+    setButtonLoading('signup-submit-btn', true, 'Creating account...', 'Create account');
+    try {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { full_name: fullName },
+        },
+      });
+
+      if (error) {
+        setText('signup-form-error', friendlyAuthError(error));
+        setButtonLoading('signup-submit-btn', false, 'Creating account...', 'Create account');
+        return;
+      }
+
+      // Supabase returns an empty identities array for duplicate emails if email confirmation is ON.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setText('signup-form-error', 'Email already registered. Try logging in instead.');
+        setButtonLoading('signup-submit-btn', false, 'Creating account...', 'Create account');
+        return;
+      }
+
+      // If email confirmation is still ON, there is no active session yet.
+      if (!data.session) {
+        setText(
+          'signup-form-success',
+          'Account created! Check your email to confirm, then log in.'
+        );
+        setButtonLoading('signup-submit-btn', false, 'Creating account...', 'Create account');
+        return;
+      }
+
+      // Also save full_name to profiles in case the signup trigger creates an empty row.
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .update({ full_name: fullName })
+        .eq('id', data.user.id);
+
+      if (profileError) {
+        console.error('[auth] Could not save full_name to profiles:', profileError.message);
+      }
+
+      window.location.replace(ONBOARDING_URL);
+    } catch (err) {
+      setText('signup-form-error', friendlyAuthError(err));
+      setButtonLoading('signup-submit-btn', false, 'Creating account...', 'Create account');
+    }
   });
 }
 
